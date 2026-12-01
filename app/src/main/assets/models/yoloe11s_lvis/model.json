@@ -1,0 +1,9 @@
+{
+  "id": "yoloe11s_lvis",
+  "title": "YOLOE-11S (1,203 LVIS objects)",
+  "format": "yolo",
+  "input": 320,
+  "classes": 1203,
+  "license": "AGPL-3.0 (Ultralytics)",
+  "note": "Open-vocabulary detector with a 1,203-object vocabulary (LVIS)."
+}

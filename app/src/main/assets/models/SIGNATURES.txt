@@ -1,0 +1,7 @@
+yolo11n
+  in  images [1, 320, 320, 3] float32
+  out Identity [1, 84, 2100] float32
+yoloe11s_lvis
+  in  images [1, 320, 320, 3] float32
+  out Identity [1, 1239, 2100] float32
+  out Identity_1 [1, 80, 80, 32] float32
