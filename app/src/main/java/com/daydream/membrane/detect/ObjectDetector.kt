@@ -117,7 +117,8 @@ class ObjectDetector private constructor(
     }
 
     fun result(i: Int): RawDetection = results[i]
-    fun label(classIndex: Int): String = labels[classIndex]
+    /** Display name; LVIS labels list synonyms ("bow/bow decorative ribbons"), keep the first. */
+    fun label(classIndex: Int): String = labels[classIndex].substringBefore('/').trim()
 
     private fun fillInput(bitmap: Bitmap) {
         bitmap.getPixels(pixels, 0, inputWidth, 0, 0, inputWidth, inputHeight)
