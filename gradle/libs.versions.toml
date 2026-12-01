@@ -2,7 +2,7 @@
 agp = "8.7.3"
 kotlin = "2.1.0"
 camerax = "1.4.1"
-litert = "1.0.1"
+litert = "1.4.0"
 activity = "1.9.3"
 core = "1.15.0"
 junit = "4.13.2"
