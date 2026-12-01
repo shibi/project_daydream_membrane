@@ -24,7 +24,7 @@ jobs:
 
       - name: Install exporters
         run: |
-          pip install "ultralytics>=8.3.150" "tensorflow-cpu>=2.16,<2.20" onnx onnxslim onnx2tf sng4onnx onnx_graphsurgeon tf_keras ai-edge-litert pyyaml
+          pip install "ultralytics>=8.3.150,<8.4" "tensorflow-cpu>=2.16,<2.20" onnx onnxslim onnx2tf sng4onnx onnx_graphsurgeon tf_keras ai-edge-litert pyyaml
           pip install "git+https://github.com/ultralytics/CLIP.git"
 
       - name: Export
