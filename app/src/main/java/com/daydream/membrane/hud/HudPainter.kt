@@ -1,0 +1,360 @@
+package com.daydream.membrane.hud
+
+import com.daydream.membrane.detect.FillCrop
+import com.daydream.membrane.detect.ObjectCatalog
+import com.daydream.membrane.detect.TargetTracker
+import com.daydream.membrane.gl.Color
+import com.daydream.membrane.gl.ShapeGeometry
+import com.daydream.membrane.gl.TextGeometry
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Lays out and paints the sci-fi HUD from the approved mockup (ar-keys-sample-frame.png).
+ *
+ * All sizes are in mockup "design units" (the mockup is 1920x1080) scaled by [u], so the
+ * HUD keeps its proportions on any landscape screen. Painting is split in two phases so the
+ * camera "scan" thumbnail can be drawn between them:
+ *   1. [paintBase]    – everything under the thumbnail (panel backdrop, reticle, leader…)
+ *   2. [paintOverlay] – the thumbnail's grid, frame and sweep line.
+ * Text for both phases is queued into the [TextGeometry] and drawn last.
+ */
+class HudPainter {
+    // ---- palette (from mockups/hud.py) ----
+    private val cy = Color.rgb(90, 235, 255)
+    private val cyBright = Color.rgb(190, 250, 255)
+    private val cyDim = Color.rgb(40, 150, 175)
+    private val green = Color.rgb(120, 255, 170)
+    private val amber = Color.rgb(255, 196, 92)
+    private val white = Color.rgb(235, 253, 255)
+    private val red = Color.rgb(255, 70, 70)
+    private val panelFill = Color.rgb(8, 38, 48, 184)
+
+    private val cy200 = cy.alpha(200 / 255f)
+    private val cy170 = cy.alpha(170 / 255f)
+    private val cy120 = cy.alpha(120 / 255f)
+    private val cy90 = cy.alpha(90 / 255f)
+    private val cy40 = cy.alpha(40 / 255f)
+    private val cy35 = cy.alpha(35 / 255f)
+    private val cyDim70 = cyDim.alpha(70 / 255f)
+
+    // ---- per-frame layout (pixels) ----
+    private var u = 1f
+    private var w = 0f
+    private var h = 0f
+    private var px0 = 0f
+    private var py0 = 0f
+    private var px1 = 0f
+    private var py1 = 0f
+
+    /** Thumbnail destination in px and source in upright-frame UVs; valid after [paintBase]. */
+    val thumbRect = FloatArray(4)
+    val thumbUv = FloatArray(4)
+    var thumbVisible = 0f
+        private set
+
+    // ---- cached strings (rebuilt only when their inputs change) ----
+    private var cachedLabelVersion = -1
+    private var sObject = "--"
+    private var sClass = "--"
+    private var sSize = "--"
+    private var sTag = ""
+    private var sSub = "// LITERT · OBJ-ID ----"
+    private var sDist = "--"
+    private var sBox = "--"
+    private var sEngine = "--"
+    private var sConf = "--%"
+    private var sConfSmall = ""
+    private var sStats = ""
+    private var sTelemetry = ""
+    private var sGraphRight = ""
+    private var sTimer = "T+00:00.00"
+    private var lastSlowUpdateNs = 0L
+
+    fun paintBase(
+        s: ShapeGeometry, t: TextGeometry, tr: TargetTracker,
+        screenW: Int, screenH: Int, nowNs: Long, timeSec: Float,
+        fps: Float, frameMs: Float, camW: Int, camH: Int, previewAspect: Float,
+    ) {
+        w = screenW.toFloat()
+        h = screenH.toFloat()
+        u = min(w, h) / 1080f
+        val panelW = 402f * u
+        val panelH = 590f * u
+        px1 = w - 40f * u
+        px0 = px1 - panelW
+        py0 = (h - panelH) * 0.5f
+        py1 = py0 + panelH
+
+        updateStrings(tr, nowNs, fps, frameMs, camW, camH)
+
+        val screenAspect = w / h
+        val cx = w * 0.5f
+        val cyy = h * 0.5f
+        val vis = tr.visibility
+
+        // ---------------- screen frame & corner text ----------------
+        screenCorners(s)
+        t.draw("AR GLASS  ·  v0.1", 36f * u, 32f * u, 14f * u, cyBright, 0.4f)
+        t.draw(sStats, 36f * u, 54f * u, 12f * u, cy200, 0.3f)
+        s.disc(w - 132f * u, 42f * u, 6f * u, red, 4f * u)
+        t.draw("LIVE", w - 118f * u, 34f * u, 14f * u, white, 0.3f)
+        t.draw("IDENTIFY MODE  ·  CENTER TARGET", 36f * u, 1036f * u + (h - 1080f * u), 12f * u, cy200, 0.3f)
+        t.drawRight(sTelemetry, w - 112f * u, 1036f * u + (h - 1080f * u), 12f * u, cy200, 0.3f)
+
+        // ---------------- reticle ----------------
+        val searching = 1f - vis
+        val spin = timeSec * (0.05f + 0.25f * searching)
+        s.ring(cx, cyy, 46f * u, 1.6f * u, cy.alpha(0.86f), 4f * u)
+        s.ring(cx, cyy, 64f * u, 2.4f * u, cy.alpha(0.75f), 5f * u, gaps = 4, gapPx = 34f * u, phaseTurns = spin)
+        val tk = 22f * u
+        val ti = 8f * u
+        s.line(cx - tk, cyy, cx - ti, cyy, 1.6f * u, cyBright, 3f * u)
+        s.line(cx + ti, cyy, cx + tk, cyy, 1.6f * u, cyBright, 3f * u)
+        s.line(cx, cyy - tk, cx, cyy - ti, 1.6f * u, cyBright, 3f * u)
+        s.line(cx, cyy + ti, cx, cyy + tk, 1.6f * u, cyBright, 3f * u)
+        s.line(cx, cyy + 78f * u, cx, cyy + 94f * u, 1.6f * u, cy200, 2f * u)
+        s.line(cx - 94f * u, cyy, cx - 78f * u, cyy, 1.6f * u, cy200, 2f * u)
+        s.disc(cx, cyy, 3f * u, cyBright, 4f * u)
+
+        // ---------------- target box, label, leader ----------------
+        val bl = FillCrop.frameToScreenX(tr.box[0], previewAspect, screenAspect) * w
+        val bt = FillCrop.frameToScreenY(tr.box[1], previewAspect, screenAspect) * h
+        val br = FillCrop.frameToScreenX(tr.box[2], previewAspect, screenAspect) * w
+        val bb = FillCrop.frameToScreenY(tr.box[3], previewAspect, screenAspect) * h
+        val arrowY = py0 + 207f * u
+        if (vis > 0.01f) {
+            s.opacity = vis
+            t.opacity = vis
+            brackets(s, bl, bt, br, bb)
+            t.draw(sTag, bl, bt - 26f * u, 13f * u, cyBright, 0.4f)
+            t.drawRight(sConfSmall, br - 28f * u, bb + 10f * u, 12f * u, cy200, 0.3f)
+
+            // Anchor on the object a little right of the reticle, kept inside the box.
+            var ax = cx + 90f * u
+            if (ax > br - 10f * u) ax = (bl + br) * 0.5f
+            val ay = cyy.coerceIn(bt + 4f * u, max(bt + 4f * u, bb - 4f * u))
+            val ex = min(ax + 140f * u, px0 - 60f * u)
+            val endX = px0 - 10f * u
+            s.ring(ax, ay, 9f * u, 1.6f * u, cy200, 4f * u)
+            s.disc(ax, ay, 4f * u, cyBright, 6f * u)
+            s.line(ax, ay, ex, arrowY, 1.6f * u, cyBright, 6f * u)
+            s.line(ex, arrowY, endX, arrowY, 1.6f * u, cyBright, 6f * u)
+            s.arrowRight(px0 - 2f * u, arrowY, 14f * u, cyBright, 5f * u)
+            for (i in 0 until 3) {
+                val dx = ex + 50f * u + i * 12f * u
+                s.line(dx, arrowY - 8f * u, dx + 6f * u, arrowY - 8f * u, 1.2f * u, cy170, 0f)
+            }
+            s.opacity = 1f
+            t.opacity = 1f
+        }
+
+        // ---------------- panel ----------------
+        val ch = 26f * u
+        val pcx = (px0 + px1) * 0.5f
+        val pcy = (py0 + py1) * 0.5f
+        val phw = (px1 - px0) * 0.5f
+        val phh = (py1 - py0) * 0.5f
+        s.boxFill(pcx, pcy, phw, phh, ch, panelFill, scanlines = 0.06f)
+        s.boxStroke(pcx, pcy, phw, phh, ch, 1.4f * u, cy.alpha(0.78f), 2.5f * u)
+        panelAccents(s, ch)
+        for (i in 0 until 6) {
+            val yy = py0 + (70f + i * 12f) * u
+            s.line(px1 + 6f * u, yy, px1 + 14f * u, yy, 1.5f * u, cy170, 0f)
+        }
+
+        val pad = 22f * u
+        val tx = px0 + pad
+        val txr = px1 - pad
+        t.draw("TARGET ANALYSIS", tx, py0 + 16f * u, 19f * u, cyBright, 0.6f)
+        val liveColor = if (tr.isLocked) green else amber
+        s.disc(px1 - 61f * u, py0 + 27f * u, 5f * u, liveColor, 4f * u)
+        t.draw(if (tr.isLocked) "LIVE" else "SCAN", px1 - 50f * u, py0 + 18f * u, 13f * u, liveColor, 0.4f)
+        t.draw(sSub, tx, py0 + 44f * u, 12f * u, cy.alpha(0.75f), 0.3f)
+        s.line(tx, py0 + 68f * u, txr, py0 + 68f * u, 1f * u, cy120, 0f)
+        s.line(tx, py0 + 68f * u, tx + 90f * u, py0 + 68f * u, 2.5f * u, cyBright, 3f * u)
+
+        // Thumbnail placement (drawn by the renderer between the two phases).
+        thumbRect[0] = tx; thumbRect[1] = py0 + 84f * u
+        thumbRect[2] = txr; thumbRect[3] = py0 + 244f * u
+        computeThumbUv(tr, previewAspect)
+        thumbVisible = vis
+        s.rectFill(thumbRect[0], thumbRect[1], thumbRect[2], thumbRect[3], Color.rgb(10, 40, 52, 200))
+
+        // Data rows.
+        var ry = py0 + 262f * u
+        for (i in ROWS.indices) {
+            val value = when (i) { 0 -> sObject; 1 -> sClass; 2 -> sSize; 3 -> sDist; 4 -> sBox; else -> sEngine }
+            t.draw(ROWS[i], tx, ry, 14f * u, cy200, 0.3f)
+            t.draw(value, tx + 120f * u, ry - 1f * u, 15f * u, white, 0.35f)
+            ry += 28f * u
+            s.line(tx, ry - 6f * u, txr, ry - 6f * u, 1f * u, cy40, 0f)
+        }
+
+        // Confidence bar.
+        ry += 6f * u
+        t.draw("CONFIDENCE", tx, ry, 14f * u, cy200, 0.3f)
+        t.drawRight(sConf, txr, ry - 3f * u, 20f * u, cyBright, 0.6f)
+        val by = ry + 28f * u
+        val segs = 25
+        val bw = txr - tx
+        val on = if (tr.label != null) Math.round(segs * tr.score) else 0
+        for (i in 0 until segs) {
+            val sx0 = tx + i * bw / segs
+            s.rectFill(sx0, by, sx0 + bw / segs - 3f * u, by + 10f * u, if (i < on) cyBright else cyDim70)
+        }
+        ry = by + 28f * u
+
+        // Confidence trace.
+        val g0x = tx
+        val g0y = ry + 12f * u
+        val g1x = txr
+        val g1y = ry + 58f * u
+        t.draw("CONFIDENCE TRACE", g0x, g0y - 14f * u, 10f * u, cy.alpha(0.63f), 0.2f)
+        t.drawRight(sGraphRight, g1x, g0y - 14f * u, 10f * u, cy.alpha(0.63f), 0.2f)
+        s.line(g0x, g1y, g1x, g1y, 1f * u, cy90, 0f)
+        val n = tr.historySize
+        if (n >= 2) {
+            val hist = tr.history
+            val start = (tr.historyHead - n + TargetTracker.HISTORY) % TargetTracker.HISTORY
+            var lx = 0f
+            var ly = 0f
+            for (i in 0 until n) {
+                val v = hist[(start + i) % TargetTracker.HISTORY].coerceIn(0f, 1f)
+                val gx = g0x + (g1x - g0x) * i / (TargetTracker.HISTORY - 1)
+                val gy = g1y - 4f * u - v * (g1y - g0y - 8f * u)
+                if (i > 0) s.line(lx, ly, gx, gy, 1.4f * u, cy.alpha(0.86f), 1.5f * u)
+                lx = gx; ly = gy
+            }
+        }
+
+        // Footer.
+        val fy = py1 - 30f * u
+        if (tr.isLocked) t.draw("▸ TRACKING LOCKED", tx, fy, 12f * u, green, 0.4f)
+        else t.draw("▸ SEARCHING", tx, fy, 12f * u, amber, 0.4f)
+        t.drawRight(sTimer, txr, fy, 12f * u, cy.alpha(0.7f), 0.3f)
+    }
+
+    fun paintOverlay(s: ShapeGeometry, t: TextGeometry, timeSec: Float) {
+        val x0 = thumbRect[0]; val y0 = thumbRect[1]; val x1 = thumbRect[2]; val y1 = thumbRect[3]
+        val tw = x1 - x0
+        val th = y1 - y0
+        for (i in 1 until 8) {
+            val gx = x0 + i * tw / 8f
+            s.line(gx, y0, gx, y1, 1f * u, cy35, 0f)
+        }
+        for (i in 1 until 5) {
+            val gy = y0 + i * th / 5f
+            s.line(x0, gy, x1, gy, 1f * u, cy35, 0f)
+        }
+        s.polyline(cy.alpha(0.6f), 1f * u, 0f, x0, y0, x1, y0, x1, y1, x0, y1, x0, y0)
+        // Sweep line with a fading trail.
+        val sy = y0 + th * ((timeSec / 2.4f) % 1f)
+        s.rectFill(x0, max(y0, sy - 26f * u), x1, sy, cyBright.alpha(0.12f))
+        s.line(x0, sy, x1, sy, 1.6f * u, cyBright, 4f * u)
+        t.draw("SCAN · EDGE MAP", x0 + 6f * u, y0 + 4f * u, 11f * u, cyBright.alpha(0.86f), 0.2f)
+        t.drawRight("ROI 1:1", x1 - 8f * u, y1 - 18f * u, 11f * u, cyBright.alpha(0.86f), 0.2f)
+    }
+
+    // ---------------------------------------------------------------------------------
+
+    private fun updateStrings(tr: TargetTracker, nowNs: Long, fps: Float, frameMs: Float, camW: Int, camH: Int) {
+        val label = tr.label
+        if (tr.labelVersion != cachedLabelVersion) {
+            cachedLabelVersion = tr.labelVersion
+            if (label != null) {
+                val info = ObjectCatalog.info(label)
+                val id = label.hashCode() and 0xFFFF
+                sObject = label.uppercase(Locale.US)
+                sClass = info?.category ?: "UNCATALOGUED"
+                sSize = if (info != null) String.format(Locale.US, "%.2f M", info.typicalSizeM) else "--"
+                sTag = String.format(Locale.US, "%s  [ID 0x%04X]", sObject, id)
+                sSub = String.format(Locale.US, "// LITERT · OBJ-ID 0x%04X", id)
+            } else {
+                sObject = "--"; sClass = "--"; sSize = "--"; sTag = ""
+                sSub = "// LITERT · OBJ-ID ----"
+            }
+        }
+        if (nowNs - lastSlowUpdateNs < 200_000_000L) return
+        lastSlowUpdateNs = nowNs
+
+        val bw = tr.box[2] - tr.box[0]
+        val bh = tr.box[3] - tr.box[1]
+        if (label != null) {
+            val d = ObjectCatalog.estimateDistanceM(label, bw, bh, tr.fovX, tr.fovY)
+            sDist = if (d.isNaN()) "--" else String.format(Locale.US, "%.2f M", d)
+            sBox = String.format(Locale.US, "%d%% x %d%%", Math.round(bw * 100), Math.round(bh * 100))
+            val pct = Math.round(tr.score * 100)
+            sConf = "$pct%"
+            sConfSmall = "$pct%"
+            val secs = (nowNs - tr.lockedSinceNs) / 1e9
+            val m = (secs / 60).toInt()
+            sTimer = String.format(Locale.US, "T+%02d:%05.2f", m, secs - m * 60)
+        } else {
+            sDist = "--"; sBox = "--"; sConf = "--%"; sConfSmall = ""
+            sTimer = "T+--:--.--"
+        }
+        sEngine = String.format(Locale.US, "%s · %.0f MS", tr.backend, tr.inferenceMs)
+        sStats = String.format(Locale.US, "CAM %dx%d  ·  GPU COMPOSITE  ·  %.1f MS", camW, camH, frameMs)
+        sTelemetry = String.format(Locale.US, "DET %.0f HZ   INFER %.0f MS   %.0f FPS", tr.detectionHz, tr.inferenceMs, fps)
+        sGraphRight = String.format(Locale.US, "%.0f HZ · %s", tr.detectionHz, tr.backend)
+    }
+
+    /** Thumbnail UVs: the target box (or the center when idle), padded, matching the thumb aspect. */
+    private fun computeThumbUv(tr: TargetTracker, frameAspect: Float) {
+        val hasBox = tr.label != null || tr.visibility > 0.01f
+        val cxu = if (hasBox) (tr.box[0] + tr.box[2]) * 0.5f else 0.5f
+        val cyv = if (hasBox) (tr.box[1] + tr.box[3]) * 0.5f else 0.5f
+        val bw = if (hasBox) (tr.box[2] - tr.box[0]) else 0.3f
+        val bh = if (hasBox) (tr.box[3] - tr.box[1]) else 0.3f
+        val thumbAspect = (thumbRect[2] - thumbRect[0]) / (thumbRect[3] - thumbRect[1])
+        // Work in frame pixels-ish units: width units = u * frameAspect, height units = v.
+        var spanU = max(bw * 1.15f, 0.08f)
+        var spanV = spanU * frameAspect / thumbAspect
+        if (spanV < bh * 1.15f) {
+            spanV = bh * 1.15f
+            spanU = spanV * thumbAspect / frameAspect
+        }
+        spanU = min(spanU, 1f)
+        spanV = min(spanV, 1f)
+        val u0 = (cxu - spanU / 2f).coerceIn(0f, 1f - spanU)
+        val v0 = (cyv - spanV / 2f).coerceIn(0f, 1f - spanV)
+        thumbUv[0] = u0; thumbUv[1] = v0; thumbUv[2] = u0 + spanU; thumbUv[3] = v0 + spanV
+    }
+
+    private fun screenCorners(s: ShapeGeometry) {
+        val m = 20f * u
+        val l = 26f * u
+        val wd = 1.6f * u
+        val c = cy.alpha(0.7f)
+        s.polyline(c, wd, 2f * u, m, m + l, m, m, m + l, m)
+        s.polyline(c, wd, 2f * u, w - m - l, m, w - m, m, w - m, m + l)
+        s.polyline(c, wd, 2f * u, m, h - m - l, m, h - m, m + l, h - m)
+        s.polyline(c, wd, 2f * u, w - m - l, h - m, w - m, h - m, w - m, h - m - l)
+    }
+
+    private fun brackets(s: ShapeGeometry, l: Float, t: Float, r: Float, b: Float) {
+        val len = min(38f * u, min(r - l, b - t) * 0.4f)
+        val wd = 2f * u
+        val g = 4f * u
+        s.polyline(cy, wd, g, l, t + len, l, t, l + len, t)
+        s.polyline(cy, wd, g, r - len, t, r, t, r, t + len)
+        s.polyline(cy, wd, g, l, b - len, l, b, l + len, b)
+        s.polyline(cy, wd, g, r - len, b, r, b, r, b - len)
+    }
+
+    private fun panelAccents(s: ShapeGeometry, ch: Float) {
+        val a = 34f * u
+        val wd = 4f * u
+        val g = 3f * u
+        s.polyline(cyBright, wd, g, px0, py0 + a, px0, py0, px0 + a, py0)
+        s.polyline(cyBright, wd, g, px1 - ch - a, py0, px1 - ch, py0, px1, py0 + ch, px1, py0 + ch + a)
+        s.polyline(cyBright, wd, g, px1, py1 - a, px1, py1, px1 - a, py1)
+        s.polyline(cyBright, wd, g, px0 + ch + a, py1, px0 + ch, py1, px0, py1 - ch, px0, py1 - ch - a)
+    }
+
+    private companion object {
+        val ROWS = arrayOf("OBJECT", "CLASS", "TYP. SIZE", "EST. DIST", "ROI", "ENGINE")
+    }
+}
