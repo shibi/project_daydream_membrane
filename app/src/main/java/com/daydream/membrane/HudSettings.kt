@@ -1,12 +1,14 @@
 package com.daydream.membrane
 
 import android.content.Context
+import com.daydream.membrane.detect.TargetMode
 import com.daydream.membrane.hud.HudPainter
 
 /** Persisted HUD preferences. */
 object HudSettings {
     private const val PREFS = "hud_settings"
     private const val KEY_PANEL_SCALE = "panel_scale"
+    private const val KEY_TARGET_MODE = "target_mode"
 
     const val MIN_PANEL_SCALE = 0.8f
     const val MAX_PANEL_SCALE = 1.8f
@@ -19,6 +21,18 @@ object HudSettings {
     fun setPanelScale(context: Context, scale: Float) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putFloat(KEY_PANEL_SCALE, scale.coerceIn(MIN_PANEL_SCALE, MAX_PANEL_SCALE))
+            .apply()
+    }
+
+    fun targetMode(context: Context): TargetMode {
+        val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_TARGET_MODE, TargetMode.BOTH.name)
+        return TargetMode.entries.firstOrNull { it.name == name } ?: TargetMode.BOTH
+    }
+
+    fun setTargetMode(context: Context, mode: TargetMode) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TARGET_MODE, mode.name)
             .apply()
     }
 }

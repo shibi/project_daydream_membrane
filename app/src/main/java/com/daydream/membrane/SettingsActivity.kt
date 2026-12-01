@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import com.daydream.membrane.detect.TargetMode
 import com.daydream.membrane.hud.HudPainter
 import kotlin.math.roundToInt
 
@@ -76,6 +77,36 @@ class SettingsActivity : ComponentActivity() {
             setOnClickListener { finish() }
         }
 
+        // Target mode: Center / Tap / Both.
+        val modeLabel = text("TARGET MODE", 14f, cyan)
+        val modeHint = text("", 13f, cyan)
+        fun modeHintFor(m: TargetMode) = when (m) {
+            TargetMode.CENTER -> "Identifies whatever is under the center reticle. Taps are ignored."
+            TargetMode.TAP -> "Identifies only what you tap. Nothing runs until you tap."
+            TargetMode.BOTH -> "Center by default. Tap an object to lock onto it; hold to go back."
+        }
+        val modeGroup = android.widget.RadioGroup(this).apply {
+            orientation = android.widget.RadioGroup.HORIZONTAL
+            val current = HudSettings.targetMode(this@SettingsActivity)
+            for (m in TargetMode.entries) {
+                addView(android.widget.RadioButton(this@SettingsActivity).apply {
+                    id = android.view.View.generateViewId()
+                    tag = m
+                    text = m.title.uppercase()
+                    setTextColor(cyanBright)
+                    typeface = Typeface.MONOSPACE
+                    buttonTintList = android.content.res.ColorStateList.valueOf(cyan)
+                    isChecked = m == current
+                }, android.widget.RadioGroup.LayoutParams(0, dp(48), 1f))
+            }
+            modeHint.text = modeHintFor(current)
+            setOnCheckedChangeListener { group, checkedId ->
+                val m = group.findViewById<android.view.View>(checkedId)?.tag as? TargetMode ?: return@setOnCheckedChangeListener
+                HudSettings.setTargetMode(this@SettingsActivity, m)
+                modeHint.text = modeHintFor(m)
+            }
+        }
+
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
@@ -90,6 +121,10 @@ class SettingsActivity : ComponentActivity() {
             addView(value)
             addView(seek, LinearLayout.LayoutParams(MATCH_PARENT, dp(48)))
             addView(hint)
+            addView(space(24))
+            addView(modeLabel)
+            addView(modeGroup)
+            addView(modeHint)
             addView(space(20))
             addView(LinearLayout(this@SettingsActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
