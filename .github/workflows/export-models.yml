@@ -1,0 +1,43 @@
+name: Export detection models
+
+# Exports the YOLO models to TFLite and commits them to the branch that triggered the run.
+on:
+  push:
+    paths:
+      - tools/export_models.py
+      - .github/workflows/export-models.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install exporters
+        run: |
+          pip install "ultralytics>=8.3.150" "tensorflow-cpu>=2.16,<2.20" onnx onnxslim onnx2tf sng4onnx onnx_graphsurgeon tf_keras ai-edge-litert pyyaml
+          pip install "git+https://github.com/ultralytics/CLIP.git"
+
+      - name: Export
+        run: python tools/export_models.py app/src/main/assets/models
+
+      - name: Check signatures
+        run: python tools/check_models.py app/src/main/assets/models | tee models-signature.txt
+
+      - name: Commit models
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cp models-signature.txt app/src/main/assets/models/SIGNATURES.txt
+          git add app/src/main/assets/models
+          git commit -m "Add exported YOLO TFLite models" || echo "nothing to commit"
+          git push
