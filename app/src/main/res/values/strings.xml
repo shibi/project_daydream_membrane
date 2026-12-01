@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AR Glass</string>
+    <string name="camera_permission_needed">AR Glass needs the camera to see what you are looking at. Grant camera access in Settings to continue.</string>
+</resources>
