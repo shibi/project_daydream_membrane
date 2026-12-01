@@ -85,7 +85,9 @@ void main() {
 }"""
 
         private const val FS = """#version 300 es
-precision mediump float;
+// highp: distances are in pixels and dot(b, b) for a long segment (e.g. 500 px -> 250000)
+// overflows mediump (fp16 max 65504) on mobile GPUs, which truncated the leader line.
+precision highp float;
 in vec2 vLocal;
 in vec4 vColor;
 in vec4 vShape;

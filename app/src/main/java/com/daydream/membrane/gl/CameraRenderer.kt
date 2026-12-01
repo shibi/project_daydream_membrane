@@ -55,7 +55,8 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
     private lateinit var cameraQuad: CameraQuad
     private lateinit var shapes: ShapeBatch
     private lateinit var text: TextBatch
-    private val hud = HudPainter()
+    /** HUD layout; its settings fields are volatile and may be set from the main thread. */
+    val hud = HudPainter()
     private val tracker = TargetTracker()
     private var lastDetectionTs = 0L
 
