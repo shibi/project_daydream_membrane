@@ -10,11 +10,10 @@ import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import java.io.Closeable
-import kotlin.math.hypot
 import kotlin.math.min
 
 /**
- * CameraX analyzer that identifies the object at the exact center of the view.
+ * CameraX analyzer that identifies the object at the center of the view, or the one the user tapped.
  *
  * Each accepted frame is rotated upright and center-cropped straight into the detector's
  * 320x320 input bitmap with one filtered Canvas draw (no intermediate full-size copies).
@@ -35,6 +34,11 @@ class CenterAnalyzer(
     /** Side of the center crop as a fraction of the frame's short side. */
     var cropFraction = 0.7f
     var minScore = 0.35f
+
+    /** Chooses center / tapped / tracked target. Tap requests go straight to it from the UI. */
+    val selector = TargetSelector()
+    private val crop = CropWindow()
+    private val getResult: (Int) -> RawDetection = { i -> detector!!.result(i) }
 
     private var detector: ObjectDetector? = null
     private var failed = false
@@ -68,7 +72,21 @@ class CenterAnalyzer(
         val rotation = image.imageInfo.rotationDegrees
         val upW = if (rotation % 180 == 0) src.width else src.height
         val upH = if (rotation % 180 == 0) src.height else src.width
+        val frameAspect = upW.toFloat() / upH
+        val fovX = if (upW >= upH) fovLongRad else fovShortRad
+        val fovY = if (upW >= upH) fovShortRad else fovLongRad
+
+        val sel = selector
+        if (!sel.beginFrame()) {
+            // TAP mode with nothing tapped: skip inference entirely.
+            sink(DetectionFrame(null, 0f, 0f, 0f, 0f, 0f, frameAspect, fovX, fovY, det.lastInferenceMs,
+                det.backend, now, tapSeq = sel.handledTapSeq, active = false))
+            return
+        }
+
+        // Square crop around the focus point (center, tap, or tracked object), kept inside the frame.
         val side = min(upW, upH) * cropFraction
+        crop.centerOn(sel.focusU, sel.focusV, side / upW, side / upH)
 
         val inW = det.inputWidth
         val inH = det.inputHeight
@@ -79,62 +97,34 @@ class CenterAnalyzer(
         matrix.reset()
         matrix.postTranslate(-src.width / 2f, -src.height / 2f)
         matrix.postRotate(rotation.toFloat())
+        // Image is now upright and centered on the origin; move the crop center there.
+        matrix.postTranslate(-(crop.cu - 0.5f) * upW, -(crop.cv - 0.5f) * upH)
         matrix.postScale(inW / side, inH / side)
         matrix.postTranslate(inW / 2f, inH / 2f)
         canvas!!.drawBitmap(src, matrix, paint)
 
         val n = det.detect(input, minScore)
-        val pick = pickCenter(det, n)
-
-        val frameAspect = upW.toFloat() / upH
-        val fovX = if (upW >= upH) fovLongRad else fovShortRad
-        val fovY = if (upW >= upH) fovShortRad else fovLongRad
-        val frame = if (pick == null) {
-            DetectionFrame(null, 0f, 0f, 0f, 0f, 0f, frameAspect, fovX, fovY, det.lastInferenceMs, det.backend, now)
-        } else {
-            // Crop-normalized → upright-frame-normalized.
-            val sx = side / upW
-            val sy = side / upH
-            DetectionFrame(
-                label = det.label(pick.classIndex),
-                score = pick.score,
-                left = 0.5f + (pick.left - 0.5f) * sx,
-                top = 0.5f + (pick.top - 0.5f) * sy,
-                right = 0.5f + (pick.right - 0.5f) * sx,
-                bottom = 0.5f + (pick.bottom - 0.5f) * sy,
-                frameAspect = frameAspect,
-                fovX = fovX, fovY = fovY,
-                inferenceMs = det.lastInferenceMs,
-                backend = det.backend,
-                timestampNs = now,
-            )
-        }
-        sink(frame)
-    }
-
-    /**
-     * The object "at the center": the highest-scoring box containing the crop center,
-     * breaking near-ties in favor of the smaller (more specific) box. If none contains it,
-     * accept a confident box whose center is close to the middle.
-     */
-    private fun pickCenter(det: ObjectDetector, n: Int): RawDetection? {
-        var best: RawDetection? = null
-        var bestKey = -1f
-        for (i in 0 until n) {
-            val r = det.result(i)
-            if (!r.contains(0.5f, 0.5f)) continue
-            val key = r.score - 0.15f * r.area
-            if (key > bestKey) { bestKey = key; best = r }
-        }
-        if (best != null) return best
-        var bestDist = 0.22f
-        for (i in 0 until n) {
-            val r = det.result(i)
-            if (r.score < 0.5f) continue
-            val d = hypot((r.left + r.right) / 2f - 0.5f, (r.top + r.bottom) / 2f - 0.5f)
-            if (d < bestDist) { bestDist = d; best = r }
-        }
-        return best
+        val pick = sel.select(n, getResult, crop, now)
+        val b = sel.box
+        sink(DetectionFrame(
+            label = pick?.let { det.label(it.classIndex) },
+            score = pick?.score ?: 0f,
+            left = if (pick != null) b[0] else 0f,
+            top = if (pick != null) b[1] else 0f,
+            right = if (pick != null) b[2] else 0f,
+            bottom = if (pick != null) b[3] else 0f,
+            frameAspect = frameAspect,
+            fovX = fovX, fovY = fovY,
+            inferenceMs = det.lastInferenceMs,
+            backend = det.backend,
+            timestampNs = now,
+            focusU = sel.focusU,
+            focusV = sel.focusV,
+            tapLocked = sel.tracking,
+            newLock = sel.justLocked,
+            tapMissed = sel.lastTapMissed,
+            tapSeq = sel.handledTapSeq,
+        ))
     }
 
     /** RGBA_8888 ImageProxy → reusable Bitmap without per-frame allocation when rows are tight. */

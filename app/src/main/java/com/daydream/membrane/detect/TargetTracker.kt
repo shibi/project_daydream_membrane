@@ -79,7 +79,8 @@ class TargetTracker {
         lastSeenNs = f.timestampNs
 
         when {
-            label == null || visibility < 0.05f -> {
+            // A fresh tap lock (or reacquiring after a fade-out) switches immediately and snaps the box.
+            f.newLock || label == null || visibility < 0.05f -> {
                 adopt(detLabel, f.timestampNs)
                 target.copyInto(box)
                 score = f.score

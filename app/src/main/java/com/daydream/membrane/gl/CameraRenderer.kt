@@ -11,6 +11,7 @@ import android.util.Log
 import com.daydream.membrane.detect.DetectionFrame
 import com.daydream.membrane.detect.FillCrop
 import com.daydream.membrane.detect.TargetTracker
+import com.daydream.membrane.hud.AimState
 import com.daydream.membrane.hud.HudPainter
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.microedition.khronos.egl.EGLConfig
@@ -58,6 +59,18 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
     /** HUD layout; its settings fields are volatile and may be set from the main thread. */
     val hud = HudPainter()
     private val tracker = TargetTracker()
+    /** Reticle / tap-lock state; touched only on the GL thread. */
+    val aim = AimState()
+
+    /** Last screen and preview aspect, for converting taps to frame coordinates on any thread. */
+    @Volatile private var lastScreenAspect = 16f / 9f
+    @Volatile private var lastPreviewAspect = 4f / 3f
+
+    /** Screen px → upright frame coordinates (inverse of the center-crop fill). */
+    fun screenToFrame(x: Float, y: Float, out: FloatArray) {
+        out[0] = FillCrop.screenToFrameX(x / width, lastPreviewAspect, lastScreenAspect)
+        out[1] = FillCrop.screenToFrameY(y / height, lastPreviewAspect, lastScreenAspect)
+    }
     private var lastDetectionTs = 0L
 
     /** Set when GL setup failed, so we don't crash the GL thread on every frame. */
@@ -147,6 +160,7 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
         if (det != null && det.timestampNs != lastDetectionTs) {
             lastDetectionTs = det.timestampNs
             tracker.onDetection(det)
+            aim.onDetection(det, now)
         }
         tracker.step(now, dt)
 
@@ -159,6 +173,12 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
             val short = min(bw, bh).toFloat()
             if (width >= height) long / short else short / long
         } else 4f / 3f
+
+        lastScreenAspect = screenAspect
+        lastPreviewAspect = previewAspect
+        val tcx = FillCrop.frameToScreenX((tracker.box[0] + tracker.box[2]) * 0.5f, previewAspect, screenAspect) * width
+        val tcy = FillCrop.frameToScreenY((tracker.box[1] + tracker.box[3]) * 0.5f, previewAspect, screenAspect) * height
+        aim.step(dt, width.toFloat(), height.toFloat(), tcx, tcy)
 
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
@@ -179,7 +199,7 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
         GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
         shapes.geo.begin()
         text.geo.begin()
-        hud.paintBase(shapes.geo, text.geo, tracker, width, height, now, timeSec, fps, frameMs,
+        hud.paintBase(shapes.geo, text.geo, tracker, aim, width, height, now, timeSec, fps, frameMs,
             max(bw, bh), min(bw, bh), previewAspect)
         shapes.flush(width, height)
 
