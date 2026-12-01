@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
         renderer.hud.panelScale = HudSettings.panelScale(this)
         val mode = HudSettings.targetMode(this)
         analyzer.selector.mode = mode
+        analyzer.modelId = HudSettings.modelId(this)
         glView.queueEvent { renderer.aim.mode = mode }
         glView.onResume()
     }

@@ -40,6 +40,9 @@ class CenterAnalyzer(
     private val crop = CropWindow()
     private val getResult: (Int) -> RawDetection = { i -> detector!!.result(i) }
 
+    /** Id of the model to use (see [ModelSpec]); null = default. Applied on the next frame. */
+    @Volatile var modelId: String? = null
+
     private var detector: ObjectDetector? = null
     private var failed = false
     private var lastRunNs = 0L
@@ -59,10 +62,17 @@ class CenterAnalyzer(
         if (failed || now - lastRunNs < (1e9f / targetHz).toLong()) return
         lastRunNs = now
 
+        // (Re)load the detector when the selected model changes in Settings.
+        val wanted = modelId
+        detector?.let { if (wanted != null && it.spec.id != wanted) { it.close(); detector = null; inputBitmap = null } }
         val det = detector ?: try {
-            ObjectDetector.create(context).also { detector = it }
+            ObjectDetector.create(context, ModelSpec.find(context, wanted)).also { detector = it }
         } catch (t: Throwable) {
-            Log.e(TAG, "Could not create detector", t)
+            Log.e(TAG, "Could not create detector for $wanted", t)
+            if (wanted != FALLBACK_MODEL) {
+                modelId = FALLBACK_MODEL // try the bundled EfficientDet next frame
+                return
+            }
             failed = true
             sink(DetectionFrame(null, 0f, 0f, 0f, 0f, 0f, 4f / 3f, fovLongRad, fovShortRad, 0f, "ERROR", now))
             return
@@ -103,7 +113,8 @@ class CenterAnalyzer(
         matrix.postTranslate(inW / 2f, inH / 2f)
         canvas!!.drawBitmap(src, matrix, paint)
 
-        val n = det.detect(input, minScore)
+        val n = det.detect(input, minScore,
+            (sel.focusU - crop.cu) / crop.su + 0.5f, (sel.focusV - crop.cv) / crop.sv + 0.5f)
         val pick = sel.select(n, getResult, crop, now)
         val b = sel.box
         sink(DetectionFrame(
@@ -150,5 +161,6 @@ class CenterAnalyzer(
 
     private companion object {
         const val TAG = "CenterAnalyzer"
+        const val FALLBACK_MODEL = "efficientdet_lite0"
     }
 }
