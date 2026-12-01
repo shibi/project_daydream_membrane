@@ -76,7 +76,6 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
         renderer = CameraRenderer(this)
         glView = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
-            setEGLConfigChooser(8, 8, 8, 8, 0, 0)
             preserveEGLContextOnPause = true
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
@@ -123,6 +122,10 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
     override fun onSurfaceTextureReady(surfaceTexture: SurfaceTexture) {
         this.surfaceTexture = surfaceTexture
         bindUseCases()
+    }
+
+    override fun onRendererError(error: Throwable) {
+        showMessage("GPU setup failed on this device:\n${error.message?.lineSequence()?.firstOrNull() ?: error}")
     }
 
     private fun startCamera() {
@@ -213,9 +216,11 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
         analyzer.fovShortRad = 2f * atan(min(short, long * 0.75f) / (2f * focal))
     }
 
-    private fun showPermissionMessage() {
+    private fun showPermissionMessage() = showMessage(getString(R.string.camera_permission_needed))
+
+    private fun showMessage(message: String) {
         setContentView(TextView(this).apply {
-            text = getString(R.string.camera_permission_needed)
+            text = message
             setTextColor(0xFF5AEBFF.toInt())
             textSize = 18f
             gravity = Gravity.CENTER

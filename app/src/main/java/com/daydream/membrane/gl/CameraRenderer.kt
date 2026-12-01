@@ -7,6 +7,7 @@ import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import com.daydream.membrane.detect.DetectionFrame
 import com.daydream.membrane.detect.FillCrop
 import com.daydream.membrane.detect.TargetTracker
@@ -31,6 +32,9 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
     interface Listener {
         /** Called on the main thread whenever a new camera SurfaceTexture exists (incl. after GL context loss). */
         fun onSurfaceTextureReady(surfaceTexture: SurfaceTexture)
+
+        /** Called on the main thread if GPU setup failed; the renderer then draws nothing. */
+        fun onRendererError(error: Throwable)
     }
 
     /** Latest detection, written by the analyzer thread. */
@@ -55,6 +59,9 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
     private val tracker = TargetTracker()
     private var lastDetectionTs = 0L
 
+    /** Set when GL setup failed, so we don't crash the GL thread on every frame. */
+    private var initFailed = false
+
     private var width = 1
     private var height = 1
     private var lastFrameNs = 0L
@@ -68,6 +75,17 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        try {
+            setUpGl()
+            initFailed = false
+        } catch (t: Throwable) {
+            Log.e(TAG, "GL setup failed", t)
+            initFailed = true
+            mainHandler.post { listener.onRendererError(t) }
+        }
+    }
+
+    private fun setUpGl() {
         val ids = IntArray(1)
         GLES30.glGenTextures(1, ids, 0)
         oesTex = ids[0]
@@ -104,6 +122,11 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        if (initFailed) {
+            GLES30.glClearColor(0f, 0f, 0f, 1f)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+            return
+        }
         val now = SystemClock.elapsedRealtimeNanos()
         val dt = if (lastFrameNs == 0L) 1f / 60f else ((now - lastFrameNs) / 1e9f).coerceIn(0f, 0.1f)
         lastFrameNs = now
@@ -183,6 +206,10 @@ class CameraRenderer(private val listener: Listener) : GLSurfaceView.Renderer,
     }
 
     /** Must be called on the GL thread (queueEvent) before the context goes away. */
+    private companion object {
+        const val TAG = "CameraRenderer"
+    }
+
     fun release() {
         surfaceTexture?.release()
         surfaceTexture = null

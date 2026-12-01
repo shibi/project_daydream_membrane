@@ -13,7 +13,16 @@ import android.opengl.GLES30
  * natural orientation and applies the SurfaceTexture transform, so no CPU-side copy happens.
  */
 class CameraQuad {
-    private val program = GlUtil.program(VS, FS)
+    /**
+     * ESSL 3.00 needs GL_OES_EGL_image_external_essl3, which some GPUs and emulator images
+     * lack. ESSL 1.00 with GL_OES_EGL_image_external works on every ES 3 context, so fall back.
+     */
+    private val program = try {
+        GlUtil.program(VS, FS)
+    } catch (e: IllegalStateException) {
+        android.util.Log.w("CameraQuad", "ESSL3 external texture shader failed, using ESSL1", e)
+        GlUtil.program(VS_100, FS_100)
+    }
     private val aPos = GLES30.glGetAttribLocation(program, "aPos")
     private val aUv = GLES30.glGetAttribLocation(program, "aUv")
     private val uSt = GLES30.glGetUniformLocation(program, "uST")
@@ -75,6 +84,55 @@ out vec2 vUv;
 void main() {
     vUv = aUv;
     gl_Position = vec4(aPos, 0.0, 1.0);
+}"""
+
+        private const val VS_100 = """attribute vec2 aPos;
+attribute vec2 aUv;
+varying vec2 vUv;
+void main() {
+    vUv = aUv;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}"""
+
+        private const val FS_100 = """#extension GL_OES_EGL_image_external : require
+precision mediump float;
+uniform samplerExternalOES uTex;
+uniform mat4 uST;
+uniform int uRot;
+uniform int uMode;
+uniform vec2 uTexel;
+uniform float uAlpha;
+varying vec2 vUv;
+
+vec2 toTex(vec2 uv) {
+    vec2 n = uv;
+    if (uRot == 90) n = vec2(1.0 - uv.y, uv.x);
+    else if (uRot == 180) n = vec2(1.0 - uv.x, 1.0 - uv.y);
+    else if (uRot == 270) n = vec2(uv.y, 1.0 - uv.x);
+    n.y = 1.0 - n.y;
+    return (uST * vec4(n, 0.0, 1.0)).xy;
+}
+
+float luma(vec2 uv) { return dot(texture2D(uTex, toTex(uv)).rgb, vec3(0.299, 0.587, 0.114)); }
+
+void main() {
+    if (uMode == 0) {
+        gl_FragColor = vec4(texture2D(uTex, toTex(vUv)).rgb, 1.0);
+        return;
+    }
+    float c = luma(vUv);
+    float l = luma(vUv - vec2(uTexel.x, 0.0));
+    float r = luma(vUv + vec2(uTexel.x, 0.0));
+    float t = luma(vUv - vec2(0.0, uTexel.y));
+    float b = luma(vUv + vec2(0.0, uTexel.y));
+    float edge = clamp((abs(r - l) + abs(b - t)) * 3.0, 0.0, 1.0);
+    float metal = clamp((c - 0.35) * 2.2, 0.0, 1.0);
+    vec3 col = vec3(10.0, 40.0, 52.0) / 255.0
+             + vec3(90.0, 235.0, 255.0) / 255.0 * 0.28 * metal
+             + vec3(190.0, 250.0, 255.0) / 255.0 * 0.9 * edge;
+    col *= 1.0 - 0.18 * step(mod(gl_FragCoord.y, 3.0), 1.0);
+    float a = 0.85 * uAlpha;
+    gl_FragColor = vec4(col * a, a);
 }"""
 
         private const val FS = """#version 300 es
