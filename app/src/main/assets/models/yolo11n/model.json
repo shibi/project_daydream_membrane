@@ -1,0 +1,9 @@
+{
+  "id": "yolo11n",
+  "title": "YOLO11n (80 COCO objects)",
+  "format": "yolo",
+  "input": 320,
+  "classes": 80,
+  "license": "AGPL-3.0 (Ultralytics)",
+  "note": "Fast and accurate on the 80 everyday COCO object types."
+}

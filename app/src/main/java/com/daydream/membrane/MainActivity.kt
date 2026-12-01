@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
                 Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(16), 0, 0, dp(16)) })
         })
         renderer.hud.density = resources.displayMetrics.density
+        setUpTouch()
 
         analysisExecutor = Executors.newSingleThreadExecutor { r ->
             Thread({
@@ -121,6 +122,10 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
     override fun onResume() {
         super.onResume()
         renderer.hud.panelScale = HudSettings.panelScale(this)
+        val mode = HudSettings.targetMode(this)
+        analyzer.selector.mode = mode
+        analyzer.modelId = HudSettings.modelId(this)
+        glView.queueEvent { renderer.aim.mode = mode }
         glView.onResume()
     }
 
@@ -145,6 +150,38 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
 
     override fun onRendererError(error: Throwable) {
         showMessage("GPU setup failed on this device:\n${error.message?.lineSequence()?.firstOrNull() ?: error}")
+    }
+
+    /**
+     * Tap: identify the object under the finger (Tap / Both modes). Tapping empty space ends the
+     * lock because the detector reports a miss. Long-press: drop the lock and go back to center.
+     */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun setUpTouch() {
+        val frameXY = FloatArray(2)
+        val detector = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: android.view.MotionEvent) = true
+
+            override fun onSingleTapUp(e: android.view.MotionEvent): Boolean {
+                val x = e.x
+                val y = e.y
+                glView.queueEvent {
+                    val seq = renderer.aim.onTap(x, y, android.os.SystemClock.elapsedRealtimeNanos())
+                    if (seq >= 0) {
+                        renderer.screenToFrame(x, y, frameXY)
+                        analyzer.selector.requestTap(frameXY[0], frameXY[1], seq)
+                    }
+                }
+                return true
+            }
+
+            override fun onLongPress(e: android.view.MotionEvent) {
+                analyzer.selector.requestReset()
+                glView.queueEvent { renderer.aim.reset() }
+                glView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            }
+        })
+        glView.setOnTouchListener { _, event -> detector.onTouchEvent(event) }
     }
 
     private fun startCamera() {

@@ -2,6 +2,7 @@ package com.daydream.membrane.hud
 
 import com.daydream.membrane.detect.FillCrop
 import com.daydream.membrane.detect.ObjectCatalog
+import com.daydream.membrane.detect.TargetMode
 import com.daydream.membrane.detect.TargetTracker
 import com.daydream.membrane.gl.Color
 import com.daydream.membrane.gl.ShapeGeometry
@@ -80,7 +81,7 @@ class HudPainter {
     private var lastSlowUpdateNs = 0L
 
     fun paintBase(
-        s: ShapeGeometry, t: TextGeometry, tr: TargetTracker,
+        s: ShapeGeometry, t: TextGeometry, tr: TargetTracker, aim: AimState,
         screenW: Int, screenH: Int, nowNs: Long, timeSec: Float,
         fps: Float, frameMs: Float, camW: Int, camH: Int, previewAspect: Float,
     ) {
@@ -110,23 +111,44 @@ class HudPainter {
         t.draw(sStats, 36f * u, 54f * u, 12f * u, cy200, 0.3f)
         s.disc(w - 132f * u, 42f * u, 6f * u, red, 4f * u)
         t.draw("LIVE", w - 118f * u, 34f * u, 14f * u, white, 0.3f)
-        t.draw("IDENTIFY MODE  ·  CENTER TARGET", 36f * u + SETTINGS_BUTTON_DP * density, 1036f * u + (h - 1080f * u), 12f * u, cy200, 0.3f)
+        val status = when (aim.phase) {
+            AimState.Phase.LOCKED -> "TAP LOCK  ·  TAP EMPTY SPACE OR HOLD TO RESET"
+            AimState.Phase.TAP_PENDING -> "IDENTIFYING TAPPED OBJECT..."
+            AimState.Phase.IDLE -> "TAP AN OBJECT TO IDENTIFY IT"
+            AimState.Phase.CENTER -> if (aim.mode == TargetMode.BOTH) "CENTER TARGET  ·  TAP AN OBJECT TO LOCK" else "IDENTIFY MODE  ·  CENTER TARGET"
+        }
+        t.draw(status, 36f * u + SETTINGS_BUTTON_DP * density, 1036f * u + (h - 1080f * u), 12f * u, cy200, 0.3f)
         t.drawRight(sTelemetry, w - 112f * u, 1036f * u + (h - 1080f * u), 12f * u, cy200, 0.3f)
 
         // ---------------- reticle ----------------
+        // Follows the aim state: center, the tap point, or the locked object, with a lock-on
+        // "zoom in" after each tap.
+        val retx = if (aim.reticleX.isNaN()) cx else aim.reticleX
+        val rety = if (aim.reticleY.isNaN()) cyy else aim.reticleY
+        val rs = aim.reticleScale(nowNs)
+        val idle = aim.phase == AimState.Phase.IDLE
+        s.opacity = if (idle) 0.45f else 1f
         val searching = 1f - vis
-        val spin = timeSec * (0.05f + 0.25f * searching)
-        s.ring(cx, cyy, 46f * u, 1.6f * u, cy.alpha(0.86f), 4f * u)
-        s.ring(cx, cyy, 64f * u, 2.4f * u, cy.alpha(0.75f), 5f * u, gaps = 4, gapPx = 34f * u, phaseTurns = spin)
+        val spin = timeSec * (0.05f + 0.25f * searching) + if (aim.phase == AimState.Phase.TAP_PENDING) timeSec * 0.8f else 0f
+        s.ring(retx, rety, 46f * u * rs, 1.6f * u, cy.alpha(0.86f), 4f * u)
+        s.ring(retx, rety, 64f * u * rs, 2.4f * u, cy.alpha(0.75f), 5f * u, gaps = 4, gapPx = 34f * u, phaseTurns = spin)
         val tk = 22f * u
         val ti = 8f * u
-        s.line(cx - tk, cyy, cx - ti, cyy, 1.6f * u, cyBright, 3f * u)
-        s.line(cx + ti, cyy, cx + tk, cyy, 1.6f * u, cyBright, 3f * u)
-        s.line(cx, cyy - tk, cx, cyy - ti, 1.6f * u, cyBright, 3f * u)
-        s.line(cx, cyy + ti, cx, cyy + tk, 1.6f * u, cyBright, 3f * u)
-        s.line(cx, cyy + 78f * u, cx, cyy + 94f * u, 1.6f * u, cy200, 2f * u)
-        s.line(cx - 94f * u, cyy, cx - 78f * u, cyy, 1.6f * u, cy200, 2f * u)
-        s.disc(cx, cyy, 3f * u, cyBright, 4f * u)
+        s.line(retx - tk, rety, retx - ti, rety, 1.6f * u, cyBright, 3f * u)
+        s.line(retx + ti, rety, retx + tk, rety, 1.6f * u, cyBright, 3f * u)
+        s.line(retx, rety - tk, retx, rety - ti, 1.6f * u, cyBright, 3f * u)
+        s.line(retx, rety + ti, retx, rety + tk, 1.6f * u, cyBright, 3f * u)
+        s.line(retx, rety + 78f * u * rs, retx, rety + 94f * u * rs, 1.6f * u, cy200, 2f * u)
+        s.line(retx - 94f * u * rs, rety, retx - 78f * u * rs, rety, 1.6f * u, cy200, 2f * u)
+        s.disc(retx, rety, 3f * u, cyBright, 4f * u)
+        s.opacity = 1f
+        // Brief "no object" note where a tap found nothing.
+        val sinceMiss = (nowNs - aim.missTimeNs) / 1e9f
+        if (aim.missTimeNs != 0L && sinceMiss < 1.2f) {
+            t.opacity = 1f - sinceMiss / 1.2f
+            t.draw("NO OBJECT HERE", aim.tapX - t.width(14, 13f * u) / 2f, aim.tapY + 100f * u, 13f * u, amber, 0.4f)
+            t.opacity = 1f
+        }
 
         // ---------------- target box, label, leader ----------------
         val bl = FillCrop.frameToScreenX(tr.box[0], previewAspect, screenAspect) * w
@@ -246,7 +268,7 @@ class HudPainter {
 
         // Footer.
         val fy = py1 - 30f * pu
-        if (tr.isLocked) t.draw("▸ TRACKING LOCKED", tx, fy, 12f * pu, green, 0.4f)
+        if (tr.isLocked) t.draw(if (aim.phase == AimState.Phase.LOCKED) "▸ TAP LOCKED" else "▸ TRACKING LOCKED", tx, fy, 12f * pu, green, 0.4f)
         else t.draw("▸ SEARCHING", tx, fy, 12f * pu, amber, 0.4f)
         t.drawRight(sTimer, txr, fy, 12f * pu, cy.alpha(0.7f), 0.3f)
     }

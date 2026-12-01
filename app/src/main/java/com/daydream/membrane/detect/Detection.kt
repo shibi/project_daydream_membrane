@@ -23,6 +23,19 @@ class DetectionFrame(
     val inferenceMs: Float,
     val backend: String,
     val timestampNs: Long,
+    /** Where the detector was looking (frame-normalized): the center, a tap, or a tracked object. */
+    val focusU: Float = 0.5f,
+    val focusV: Float = 0.5f,
+    /** True while the target is an object the user tapped (and is being tracked). */
+    val tapLocked: Boolean = false,
+    /** True on the frame where a tap locked onto a new object: switch label immediately. */
+    val newLock: Boolean = false,
+    /** True on the frame where a tap found nothing. */
+    val tapMissed: Boolean = false,
+    /** Sequence number of the last tap the detector has handled. */
+    val tapSeq: Int = 0,
+    /** False when inference was skipped (TAP mode, nothing tapped yet). */
+    val active: Boolean = true,
 )
 
 /** Detector output before center selection, normalized to the detector's input crop. */
