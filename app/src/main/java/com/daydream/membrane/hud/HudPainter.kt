@@ -39,8 +39,15 @@ class HudPainter {
     private val cy35 = cy.alpha(35 / 255f)
     private val cyDim70 = cyDim.alpha(70 / 255f)
 
+    /** Info panel size multiplier (from settings). 1.0 = the original mockup size. */
+    @Volatile var panelScale = DEFAULT_PANEL_SCALE
+
     // ---- per-frame layout (pixels) ----
     private var u = 1f
+    /** Design unit inside the panel: [u] times the (clamped) panel scale. */
+    private var pu = 1f
+    /** Smoothed y where the leader line meets the panel edge. */
+    private var attachY = Float.NaN
     private var w = 0f
     private var h = 0f
     private var px0 = 0f
@@ -80,9 +87,12 @@ class HudPainter {
         w = screenW.toFloat()
         h = screenH.toFloat()
         u = min(w, h) / 1080f
-        val panelW = 402f * u
-        val panelH = 590f * u
-        px1 = w - 40f * u
+        // Largest scale that still leaves a margin above and below the panel.
+        val maxScale = ((h - 48f * u) / (590f * u)).coerceAtLeast(0.5f)
+        pu = u * panelScale.coerceIn(0.5f, maxScale)
+        val panelW = 402f * pu
+        val panelH = 590f * pu
+        px1 = w - 32f * u
         px0 = px1 - panelW
         py0 = (h - panelH) * 0.5f
         py1 = py0 + panelH
@@ -100,7 +110,7 @@ class HudPainter {
         t.draw(sStats, 36f * u, 54f * u, 12f * u, cy200, 0.3f)
         s.disc(w - 132f * u, 42f * u, 6f * u, red, 4f * u)
         t.draw("LIVE", w - 118f * u, 34f * u, 14f * u, white, 0.3f)
-        t.draw("IDENTIFY MODE  ·  CENTER TARGET", 36f * u, 1036f * u + (h - 1080f * u), 12f * u, cy200, 0.3f)
+        t.draw("IDENTIFY MODE  ·  CENTER TARGET", 36f * u + SETTINGS_BUTTON_DP * density, 1036f * u + (h - 1080f * u), 12f * u, cy200, 0.3f)
         t.drawRight(sTelemetry, w - 112f * u, 1036f * u + (h - 1080f * u), 12f * u, cy200, 0.3f)
 
         // ---------------- reticle ----------------
@@ -123,97 +133,102 @@ class HudPainter {
         val bt = FillCrop.frameToScreenY(tr.box[1], previewAspect, screenAspect) * h
         val br = FillCrop.frameToScreenX(tr.box[2], previewAspect, screenAspect) * w
         val bb = FillCrop.frameToScreenY(tr.box[3], previewAspect, screenAspect) * h
-        val arrowY = py0 + 207f * u
         if (vis > 0.01f) {
             s.opacity = vis
             t.opacity = vis
             brackets(s, bl, bt, br, bb)
-            t.draw(sTag, bl, bt - 26f * u, 13f * u, cyBright, 0.4f)
+            val tagSize = 13f * u * max(1f, pu / u * 0.8f)
+            t.draw(sTag, bl, bt - tagSize * 2f, tagSize, cyBright, 0.4f)
             t.drawRight(sConfSmall, br - 28f * u, bb + 10f * u, 12f * u, cy200, 0.3f)
 
-            // Anchor on the object a little right of the reticle, kept inside the box.
-            var ax = cx + 90f * u
-            if (ax > br - 10f * u) ax = (bl + br) * 0.5f
-            val ay = cyy.coerceIn(bt + 4f * u, max(bt + 4f * u, bb - 4f * u))
-            val ex = min(ax + 140f * u, px0 - 60f * u)
-            val endX = px0 - 10f * u
+            // The leader starts on the tracked object (right of its center, inside the box), so it
+            // follows the object as the camera moves, and ends exactly on the panel's left edge.
+            val bcx = (bl + br) * 0.5f
+            val bcy = (bt + bb) * 0.5f
+            val ax = (bcx + (br - bl) * 0.2f).coerceAtMost(px0 - 40f * u)
+            val ay = bcy
+            val lo = py0 + 60f * pu
+            val hi = py1 - 60f * pu
+            val targetY = ay.coerceIn(lo, max(lo, hi))
+            attachY = if (attachY.isNaN()) targetY else attachY + (targetY - attachY) * 0.25f
+            val edgeX = px0 - 1f * u
+            val ex = (ax + max(40f * u, (edgeX - ax) * 0.35f)).coerceAtMost(edgeX - 24f * u)
             s.ring(ax, ay, 9f * u, 1.6f * u, cy200, 4f * u)
             s.disc(ax, ay, 4f * u, cyBright, 6f * u)
-            s.line(ax, ay, ex, arrowY, 1.6f * u, cyBright, 6f * u)
-            s.line(ex, arrowY, endX, arrowY, 1.6f * u, cyBright, 6f * u)
-            s.arrowRight(px0 - 2f * u, arrowY, 14f * u, cyBright, 5f * u)
-            for (i in 0 until 3) {
-                val dx = ex + 50f * u + i * 12f * u
-                s.line(dx, arrowY - 8f * u, dx + 6f * u, arrowY - 8f * u, 1.2f * u, cy170, 0f)
-            }
+            s.line(ax, ay, ex, attachY, 1.6f * u, cyBright, 6f * u)
+            s.line(ex, attachY, edgeX - 12f * u, attachY, 1.6f * u, cyBright, 6f * u)
+            s.arrowRight(edgeX, attachY, 14f * u, cyBright, 5f * u)
+            s.disc(px0, attachY, 3f * u, cyBright, 5f * u)
             s.opacity = 1f
             t.opacity = 1f
+        } else {
+            attachY = Float.NaN
         }
 
         // ---------------- panel ----------------
-        val ch = 26f * u
+        val ch = 26f * pu
         val pcx = (px0 + px1) * 0.5f
         val pcy = (py0 + py1) * 0.5f
         val phw = (px1 - px0) * 0.5f
         val phh = (py1 - py0) * 0.5f
         s.boxFill(pcx, pcy, phw, phh, ch, panelFill, scanlines = 0.06f)
-        s.boxStroke(pcx, pcy, phw, phh, ch, 1.4f * u, cy.alpha(0.78f), 2.5f * u)
+        s.boxStroke(pcx, pcy, phw, phh, ch, 1.4f * pu, cy.alpha(0.78f), 2.5f * pu)
         panelAccents(s, ch)
         for (i in 0 until 6) {
-            val yy = py0 + (70f + i * 12f) * u
-            s.line(px1 + 6f * u, yy, px1 + 14f * u, yy, 1.5f * u, cy170, 0f)
+            val yy = py0 + (70f + i * 12f) * pu
+            s.line(px1 + 6f * pu, yy, px1 + 14f * pu, yy, 1.5f * pu, cy170, 0f)
         }
 
-        val pad = 22f * u
+        val pad = 22f * pu
         val tx = px0 + pad
         val txr = px1 - pad
-        t.draw("TARGET ANALYSIS", tx, py0 + 16f * u, 19f * u, cyBright, 0.6f)
+        t.draw("TARGET ANALYSIS", tx, py0 + 16f * pu, 19f * pu, cyBright, 0.6f)
         val liveColor = if (tr.isLocked) green else amber
-        s.disc(px1 - 61f * u, py0 + 27f * u, 5f * u, liveColor, 4f * u)
-        t.draw(if (tr.isLocked) "LIVE" else "SCAN", px1 - 50f * u, py0 + 18f * u, 13f * u, liveColor, 0.4f)
-        t.draw(sSub, tx, py0 + 44f * u, 12f * u, cy.alpha(0.75f), 0.3f)
-        s.line(tx, py0 + 68f * u, txr, py0 + 68f * u, 1f * u, cy120, 0f)
-        s.line(tx, py0 + 68f * u, tx + 90f * u, py0 + 68f * u, 2.5f * u, cyBright, 3f * u)
+        s.disc(px1 - 61f * pu, py0 + 27f * pu, 5f * pu, liveColor, 4f * pu)
+        t.draw(if (tr.isLocked) "LIVE" else "SCAN", px1 - 50f * pu, py0 + 18f * pu, 13f * pu, liveColor, 0.4f)
+        t.draw(sSub, tx, py0 + 44f * pu, 12f * pu, cy.alpha(0.75f), 0.3f)
+        s.line(tx, py0 + 68f * pu, txr, py0 + 68f * pu, 1f * pu, cy120, 0f)
+        s.line(tx, py0 + 68f * pu, tx + 90f * pu, py0 + 68f * pu, 2.5f * pu, cyBright, 3f * pu)
 
         // Thumbnail placement (drawn by the renderer between the two phases).
-        thumbRect[0] = tx; thumbRect[1] = py0 + 84f * u
-        thumbRect[2] = txr; thumbRect[3] = py0 + 244f * u
+        thumbRect[0] = tx; thumbRect[1] = py0 + 84f * pu
+        thumbRect[2] = txr; thumbRect[3] = py0 + 244f * pu
         computeThumbUv(tr, previewAspect)
         thumbVisible = vis
         s.rectFill(thumbRect[0], thumbRect[1], thumbRect[2], thumbRect[3], Color.rgb(10, 40, 52, 200))
 
         // Data rows.
-        var ry = py0 + 262f * u
+        var ry = py0 + 262f * pu
         for (i in ROWS.indices) {
             val value = when (i) { 0 -> sObject; 1 -> sClass; 2 -> sSize; 3 -> sDist; 4 -> sBox; else -> sEngine }
-            t.draw(ROWS[i], tx, ry, 14f * u, cy200, 0.3f)
-            t.draw(value, tx + 120f * u, ry - 1f * u, 15f * u, white, 0.35f)
-            ry += 28f * u
-            s.line(tx, ry - 6f * u, txr, ry - 6f * u, 1f * u, cy40, 0f)
+            t.draw(ROWS[i], tx, ry, 14f * pu, cy200, 0.3f)
+            t.draw(value, tx + 120f * pu, ry - 1f * pu, 15f * pu, white, 0.35f)
+            ry += 28f * pu
+            s.line(tx, ry - 6f * pu, txr, ry - 6f * pu, 1f * pu, cy40, 0f)
         }
 
         // Confidence bar.
-        ry += 6f * u
-        t.draw("CONFIDENCE", tx, ry, 14f * u, cy200, 0.3f)
-        t.drawRight(sConf, txr, ry - 3f * u, 20f * u, cyBright, 0.6f)
-        val by = ry + 28f * u
+        ry += 6f * pu
+        t.draw("CONFIDENCE", tx, ry, 14f * pu, cy200, 0.3f)
+        t.drawRight(sConf, txr, ry - 3f * pu, 20f * pu, cyBright, 0.6f)
+        val by = ry + 28f * pu
         val segs = 25
         val bw = txr - tx
         val on = if (tr.label != null) Math.round(segs * tr.score) else 0
         for (i in 0 until segs) {
             val sx0 = tx + i * bw / segs
-            s.rectFill(sx0, by, sx0 + bw / segs - 3f * u, by + 10f * u, if (i < on) cyBright else cyDim70)
+            s.rectFill(sx0, by, sx0 + bw / segs - 3f * pu, by + 10f * pu, if (i < on) cyBright else cyDim70)
         }
-        ry = by + 28f * u
+        ry = by + 28f * pu
 
         // Confidence trace.
         val g0x = tx
-        val g0y = ry + 12f * u
+        val g0y = ry + 12f * pu
         val g1x = txr
-        val g1y = ry + 58f * u
-        t.draw("CONFIDENCE TRACE", g0x, g0y - 14f * u, 10f * u, cy.alpha(0.63f), 0.2f)
-        t.drawRight(sGraphRight, g1x, g0y - 14f * u, 10f * u, cy.alpha(0.63f), 0.2f)
-        s.line(g0x, g1y, g1x, g1y, 1f * u, cy90, 0f)
+        val g1y = ry + 58f * pu
+        t.draw("CONFIDENCE TRACE", g0x, g0y - 14f * pu, 10f * pu, cy.alpha(0.63f), 0.2f)
+        t.drawRight(sGraphRight, g1x, g0y - 14f * pu, 10f * pu, cy.alpha(0.63f), 0.2f)
+        s.line(g0x, g1y, g1x, g1y, 1f * pu, cy90, 0f)
         val n = tr.historySize
         if (n >= 2) {
             val hist = tr.history
@@ -223,17 +238,17 @@ class HudPainter {
             for (i in 0 until n) {
                 val v = hist[(start + i) % TargetTracker.HISTORY].coerceIn(0f, 1f)
                 val gx = g0x + (g1x - g0x) * i / (TargetTracker.HISTORY - 1)
-                val gy = g1y - 4f * u - v * (g1y - g0y - 8f * u)
-                if (i > 0) s.line(lx, ly, gx, gy, 1.4f * u, cy.alpha(0.86f), 1.5f * u)
+                val gy = g1y - 4f * pu - v * (g1y - g0y - 8f * pu)
+                if (i > 0) s.line(lx, ly, gx, gy, 1.4f * pu, cy.alpha(0.86f), 1.5f * pu)
                 lx = gx; ly = gy
             }
         }
 
         // Footer.
-        val fy = py1 - 30f * u
-        if (tr.isLocked) t.draw("▸ TRACKING LOCKED", tx, fy, 12f * u, green, 0.4f)
-        else t.draw("▸ SEARCHING", tx, fy, 12f * u, amber, 0.4f)
-        t.drawRight(sTimer, txr, fy, 12f * u, cy.alpha(0.7f), 0.3f)
+        val fy = py1 - 30f * pu
+        if (tr.isLocked) t.draw("▸ TRACKING LOCKED", tx, fy, 12f * pu, green, 0.4f)
+        else t.draw("▸ SEARCHING", tx, fy, 12f * pu, amber, 0.4f)
+        t.drawRight(sTimer, txr, fy, 12f * pu, cy.alpha(0.7f), 0.3f)
     }
 
     fun paintOverlay(s: ShapeGeometry, t: TextGeometry, timeSec: Float) {
@@ -242,19 +257,19 @@ class HudPainter {
         val th = y1 - y0
         for (i in 1 until 8) {
             val gx = x0 + i * tw / 8f
-            s.line(gx, y0, gx, y1, 1f * u, cy35, 0f)
+            s.line(gx, y0, gx, y1, 1f * pu, cy35, 0f)
         }
         for (i in 1 until 5) {
             val gy = y0 + i * th / 5f
-            s.line(x0, gy, x1, gy, 1f * u, cy35, 0f)
+            s.line(x0, gy, x1, gy, 1f * pu, cy35, 0f)
         }
-        s.polyline(cy.alpha(0.6f), 1f * u, 0f, x0, y0, x1, y0, x1, y1, x0, y1, x0, y0)
+        s.polyline(cy.alpha(0.6f), 1f * pu, 0f, x0, y0, x1, y0, x1, y1, x0, y1, x0, y0)
         // Sweep line with a fading trail.
         val sy = y0 + th * ((timeSec / 2.4f) % 1f)
-        s.rectFill(x0, max(y0, sy - 26f * u), x1, sy, cyBright.alpha(0.12f))
-        s.line(x0, sy, x1, sy, 1.6f * u, cyBright, 4f * u)
-        t.draw("SCAN · EDGE MAP", x0 + 6f * u, y0 + 4f * u, 11f * u, cyBright.alpha(0.86f), 0.2f)
-        t.drawRight("ROI 1:1", x1 - 8f * u, y1 - 18f * u, 11f * u, cyBright.alpha(0.86f), 0.2f)
+        s.rectFill(x0, max(y0, sy - 26f * pu), x1, sy, cyBright.alpha(0.12f))
+        s.line(x0, sy, x1, sy, 1.6f * pu, cyBright, 4f * pu)
+        t.draw("SCAN · EDGE MAP", x0 + 6f * pu, y0 + 4f * pu, 11f * pu, cyBright.alpha(0.86f), 0.2f)
+        t.drawRight("ROI 1:1", x1 - 8f * pu, y1 - 18f * pu, 11f * pu, cyBright.alpha(0.86f), 0.2f)
     }
 
     // ---------------------------------------------------------------------------------
@@ -345,16 +360,22 @@ class HudPainter {
     }
 
     private fun panelAccents(s: ShapeGeometry, ch: Float) {
-        val a = 34f * u
-        val wd = 4f * u
-        val g = 3f * u
+        val a = 34f * pu
+        val wd = 4f * pu
+        val g = 3f * pu
         s.polyline(cyBright, wd, g, px0, py0 + a, px0, py0, px0 + a, py0)
         s.polyline(cyBright, wd, g, px1 - ch - a, py0, px1 - ch, py0, px1, py0 + ch, px1, py0 + ch + a)
         s.polyline(cyBright, wd, g, px1, py1 - a, px1, py1, px1 - a, py1)
         s.polyline(cyBright, wd, g, px0 + ch + a, py1, px0 + ch, py1, px0, py1 - ch, px0, py1 - ch - a)
     }
 
-    private companion object {
-        val ROWS = arrayOf("OBJECT", "CLASS", "TYP. SIZE", "EST. DIST", "ROI", "ENGINE")
+    /** Screen density (px per dp), set by the activity so GL text can avoid Android views. */
+    @Volatile var density = 2.75f
+
+    companion object {
+        const val DEFAULT_PANEL_SCALE = 1.6f
+        /** Width reserved at the bottom-left for the settings button, in dp. */
+        const val SETTINGS_BUTTON_DP = 64f
+        private val ROWS = arrayOf("OBJECT", "CLASS", "TYP. SIZE", "EST. DIST", "ROI", "ENGINE")
     }
 }

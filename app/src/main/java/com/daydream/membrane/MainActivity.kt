@@ -80,7 +80,25 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
             setRenderer(renderer)
             renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         }
-        setContentView(glView)
+        val settingsButton = android.widget.ImageButton(this).apply {
+            setImageResource(R.drawable.ic_settings)
+            contentDescription = "Settings"
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            val p = dp(10)
+            setPadding(p, p, p, p)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0x66082630)
+                setStroke(dp(1), 0xB35AEBFF.toInt())
+            }
+            setOnClickListener { startActivity(android.content.Intent(this@MainActivity, SettingsActivity::class.java)) }
+        }
+        setContentView(android.widget.FrameLayout(this).apply {
+            addView(glView)
+            addView(settingsButton, android.widget.FrameLayout.LayoutParams(dp(48), dp(48),
+                Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(16), 0, 0, dp(16)) })
+        })
+        renderer.hud.density = resources.displayMetrics.density
 
         analysisExecutor = Executors.newSingleThreadExecutor { r ->
             Thread({
@@ -102,6 +120,7 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
 
     override fun onResume() {
         super.onResume()
+        renderer.hud.panelScale = HudSettings.panelScale(this)
         glView.onResume()
     }
 
@@ -227,6 +246,8 @@ class MainActivity : ComponentActivity(), CameraRenderer.Listener {
             setPadding(64, 64, 64, 64)
         })
     }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private companion object {
         const val TAG = "MainActivity"
