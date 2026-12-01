@@ -1,4 +1,4 @@
-"""Exports the YOLO detectors used by the app to TFLite (float16 weights, float32 I/O).
+"""Exports the YOLO detectors used by the app to LiteRT/TFLite (float32; the GPU delegate runs it in fp16).
 
 Runs in GitHub Actions (.github/workflows/export-models.yml) because it needs PyTorch,
 TensorFlow and the Ultralytics weights. Writes app/src/main/assets/models/<id>/ with
@@ -46,8 +46,14 @@ def write(model_id: str, title: str, tflite: str, names: list[str], fmt: str, no
 
 
 def export(model) -> str:
-    path = model.export(format="tflite", imgsz=IMGSZ, half=True)
+    # Ultralytics >= 8.4.83 exports TFLite via the "litert" format. FP32 is the most
+    # GPU-delegate-friendly choice (dynamic INT8 would push ops back to the CPU).
+    path = Path(model.export(format="litert", imgsz=IMGSZ))
     print("exported", path)
+    if path.is_dir():
+        found = sorted(path.rglob("*.tflite"), key=lambda p: p.stat().st_size)
+        print("tflite files:", found)
+        path = found[-1]
     return str(path)
 
 
